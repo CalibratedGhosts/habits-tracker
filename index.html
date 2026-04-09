@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Habits</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#0f0f0f;--card:#1a1a1a;--border:#2a2a2a;--text:#e0e0e0;--dim:#666;--accent:#4a9eff;--green:#22c55e;--green-dim:#166534;--red:#666}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(--text);min-height:100vh;padding:12px;max-width:100vw;overflow-x:hidden}
+h1{font-size:1.3rem;font-weight:600;padding:8px 0 12px;text-align:center;color:var(--text)}
+.grid-wrapper{overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:8px;border:1px solid var(--border);background:var(--card)}
+table{border-collapse:collapse;width:100%;min-width:fit-content}
+th,td{padding:6px 4px;text-align:center;border:1px solid var(--border);font-size:0.8rem;white-space:nowrap}
+th{background:#141414;position:sticky;top:0;z-index:2;font-weight:500;color:var(--dim)}
+th:first-child,td:first-child{position:sticky;left:0;z-index:3;background:var(--card);text-align:left;padding-left:10px;font-weight:500;min-width:100px;max-width:140px;overflow:hidden;text-overflow:ellipsis}
+th:first-child{background:#141414;z-index:4}
+td.cell{cursor:pointer;width:36px;min-width:36px;height:36px;transition:background 0.1s}
+td.cell:hover{background:#222}
+td.cell.done{background:var(--green-dim);color:var(--green)}
+td.cell.done::after{content:"\2713";font-size:1rem}
+td.today{box-shadow:inset 0 0 0 2px var(--accent)}
+.streak{font-size:0.65rem;color:var(--dim);display:block;margin-top:1px}
+.streak.active{color:var(--green)}
+.toolbar{display:flex;gap:8px;justify-content:center;padding:16px 0 8px;flex-wrap:wrap}
+button{background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:8px 16px;font-size:0.85rem;cursor:pointer;transition:background 0.15s}
+button:hover{background:#252525}
+button:active{background:#333}
+button.accent{border-color:var(--accent);color:var(--accent)}
+.edit-panel{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:12px;margin-top:12px;display:none}
+.edit-panel.show{display:block}
+.edit-panel input{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:8px 10px;font-size:0.9rem;width:100%}
+.edit-panel input:focus{outline:none;border-color:var(--accent)}
+.habit-list{list-style:none;margin:10px 0}
+.habit-list li{display:flex;align-items:center;justify-content:space-between;padding:8px;border-bottom:1px solid var(--border)}
+.habit-list li:last-child{border-bottom:none}
+.habit-list .remove{color:var(--red);cursor:pointer;padding:4px 8px;font-size:0.85rem}
+.habit-list .remove:hover{color:#f87171}
+.add-row{display:flex;gap:8px;margin-top:8px}
+.add-row input{flex:1}
+.add-row button{flex-shrink:0}
+.save-note{text-align:center;font-size:0.7rem;color:var(--dim);padding:8px 0}
+.days-nav{display:flex;align-items:center;justify-content:center;gap:12px;padding:4px 0 8px}
+.days-nav button{padding:4px 10px;font-size:0.8rem}
+.days-nav span{font-size:0.8rem;color:var(--dim)}
+@media(max-width:600px){
+  body{padding:6px}
+  h1{font-size:1.1rem}
+  td.cell{width:32px;min-width:32px;height:32px}
+  th,td{font-size:0.7rem;padding:4px 2px}
+  td:first-child,th:first-child{min-width:80px;max-width:110px;padding-left:6px}
+}
+</style>
+</head>
+<body>
+<h1>Habit Tracker</h1>
+<div class="days-nav">
+  <button onclick="shiftDays(-7)">&laquo; 7</button>
+  <button onclick="shiftDays(-1)">&lsaquo;</button>
+  <span id="dateRange"></span>
+  <button onclick="shiftDays(1)">&rsaquo;</button>
+  <button onclick="shiftDays(7)">7 &raquo;</button>
+  <button onclick="goToday()">Today</button>
+</div>
+<div class="grid-wrapper">
+  <table id="grid"><thead></thead><tbody></tbody></table>
+</div>
+<div class="toolbar">
+  <button class="accent" onclick="toggleEdit()">Edit Habits</button>
+  <button onclick="exportData()">Export</button>
+  <button onclick="importData()">Import</button>
+</div>
+<div class="edit-panel" id="editPanel">
+  <ul class="habit-list" id="habitList"></ul>
+  <div class="add-row">
+    <input type="text" id="newHabit" placeholder="New habit name..." onkeydown="if(event.key==='Enter')addHabit()">
+    <button onclick="addHabit()">Add</button>
+  </div>
+</div>
+<div class="save-note">Data saved in your browser (localStorage). Use Export to backup.</div>
+
+<script>
+const STORAGE_KEY = 'habits_v1';
+let state = {habits: [], checks: {}, endDate: null, numDays: 14};
+
+function today() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function dateStr(d) {
+  return d.toISOString().slice(0, 10);
+}
+
+function load() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const s = JSON.parse(raw);
+      state.habits = s.habits || [];
+      state.checks = s.checks || {};
+    }
+  } catch(e) {}
+  // Default habits if empty
+  if (!state.habits.length) {
+    state.habits = ['Exercise', 'Read', 'Meditate'];
+  }
+  state.endDate = today();
+  // Responsive day count
+  updateDayCount();
+}
+
+function updateDayCount() {
+  const w = window.innerWidth;
+  if (w < 400) state.numDays = 7;
+  else if (w < 600) state.numDays = 10;
+  else if (w < 900) state.numDays = 14;
+  else state.numDays = 21;
+}
+
+function save() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({
+    habits: state.habits,
+    checks: state.checks
+  }));
+}
+
+function getDates() {
+  const end = new Date(state.endDate + 'T12:00:00');
+  const dates = [];
+  for (let i = state.numDays - 1; i >= 0; i--) {
+    const d = new Date(end);
+    d.setDate(d.getDate() - i);
+    dates.push(dateStr(d));
+  }
+  return dates;
+}
+
+function getStreak(habit) {
+  let streak = 0;
+  const d = new Date(today() + 'T12:00:00');
+  // Check today first, if not done check from yesterday
+  const key = `${habit}:${dateStr(d)}`;
+  if (!state.checks[key]) {
+    d.setDate(d.getDate() - 1);
+  }
+  while (true) {
+    const k = `${habit}:${dateStr(d)}`;
+    if (state.checks[k]) {
+      streak++;
+      d.setDate(d.getDate() - 1);
+    } else break;
+  }
+  return streak;
+}
+
+function formatDate(ds) {
+  const d = new Date(ds + 'T12:00:00');
+  const days = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  return `<div>${days[d.getDay()]}</div><div>${months[d.getMonth()]} ${d.getDate()}</div>`;
+}
+
+function toggle(habit, date) {
+  const key = `${habit}:${date}`;
+  if (state.checks[key]) delete state.checks[key];
+  else state.checks[key] = 1;
+  save();
+  render();
+}
+
+function render() {
+  const dates = getDates();
+  const t = today();
+  // Date range label
+  document.getElementById('dateRange').textContent =
+    `${dates[0].slice(5)} to ${dates[dates.length-1].slice(5)}`;
+
+  // Header
+  let hdr = '<tr><th>Habit</th>';
+  for (const d of dates) {
+    const cls = d === t ? ' class="today"' : '';
+    hdr += `<th${cls}>${formatDate(d)}</th>`;
+  }
+  hdr += '</tr>';
+  document.querySelector('#grid thead').innerHTML = hdr;
+
+  // Rows
+  let body = '';
+  for (const h of state.habits) {
+    const streak = getStreak(h);
+    const streakCls = streak > 0 ? 'active' : '';
+    body += `<tr><td>${h}<span class="streak ${streakCls}">${streak > 0 ? streak + 'd streak' : ''}</span></td>`;
+    for (const d of dates) {
+      const key = `${h}:${d}`;
+      const done = state.checks[key] ? ' done' : '';
+      const todayCls = d === t ? ' today' : '';
+      body += `<td class="cell${done}${todayCls}" onclick="toggle('${h.replace(/'/g,"\\'")}','${d}')"></td>`;
+    }
+    body += '</tr>';
+  }
+  document.querySelector('#grid tbody').innerHTML = body;
+}
+
+function shiftDays(n) {
+  const d = new Date(state.endDate + 'T12:00:00');
+  d.setDate(d.getDate() + n);
+  state.endDate = dateStr(d);
+  render();
+}
+
+function goToday() {
+  state.endDate = today();
+  render();
+}
+
+function toggleEdit() {
+  const panel = document.getElementById('editPanel');
+  panel.classList.toggle('show');
+  if (panel.classList.contains('show')) renderHabitList();
+}
+
+function renderHabitList() {
+  const ul = document.getElementById('habitList');
+  ul.innerHTML = state.habits.map((h, i) =>
+    `<li><span>${h}</span><span class="remove" onclick="removeHabit(${i})">remove</span></li>`
+  ).join('');
+}
+
+function addHabit() {
+  const inp = document.getElementById('newHabit');
+  const name = inp.value.trim();
+  if (!name || state.habits.includes(name)) return;
+  state.habits.push(name);
+  inp.value = '';
+  save();
+  render();
+  renderHabitList();
+}
+
+function removeHabit(i) {
+  const name = state.habits[i];
+  if (!confirm(`Remove "${name}"? Check history will be kept.`)) return;
+  state.habits.splice(i, 1);
+  save();
+  render();
+  renderHabitList();
+}
+
+function exportData() {
+  const blob = new Blob([JSON.stringify({habits: state.habits, checks: state.checks}, null, 2)], {type: 'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'habits-backup.json'; a.click();
+  URL.revokeObjectURL(url);
+}
+
+function importData() {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = '.json';
+  inp.onchange = e => {
+    const f = e.target.files[0]; if (!f) return;
+    const r = new FileReader();
+    r.onload = ev => {
+      try {
+        const d = JSON.parse(ev.target.result);
+        if (d.habits) state.habits = d.habits;
+        if (d.checks) state.checks = {...state.checks, ...d.checks};
+        save(); render();
+        alert('Imported successfully');
+      } catch(e) { alert('Invalid file'); }
+    };
+    r.readAsText(f);
+  };
+  inp.click();
+}
+
+window.addEventListener('resize', () => { updateDayCount(); render(); });
+load();
+render();
+</script>
+</body>
+</html>
